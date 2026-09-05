@@ -12,6 +12,7 @@ from decimal import Decimal
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
 import urllib.error
@@ -305,6 +306,58 @@ def apply_custom_models(data: dict, custom: dict, upstream: dict, upstream_wins:
     return data
 
 
+BASE_TOKEN_PRICE_FIELDS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+)
+
+
+def _is_valid_base_token_price(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def load_price_overrides(path: str) -> dict:
+    """Load and validate the required site-managed model entries."""
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"Price override file not found: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        overrides = json.load(f)
+    if not isinstance(overrides, dict):
+        raise ValueError("Price overrides root must be a JSON object")
+
+    validated = {}
+    for model, entry in overrides.items():
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("Price override model names must be non-empty strings")
+        if not isinstance(entry, dict):
+            raise ValueError(f"Price override for {model!r} must be a JSON object")
+        if not any(
+            _is_valid_base_token_price(entry.get(field))
+            for field in BASE_TOKEN_PRICE_FIELDS
+        ):
+            raise ValueError(
+                f"Price override for {model!r} has no valid base token price"
+            )
+        validated[model.strip()] = entry
+    return validated
+
+
+def apply_price_overrides(data: dict, overrides: dict) -> dict:
+    """Return a catalog with managed entries replaced wholesale."""
+    merged = dict(data)
+    for model, entry in overrides.items():
+        merged[model] = copy.deepcopy(entry)
+        log.info("Price override '%s' pinned.", model)
+    return merged
+
+
 def fill_cache_1hr_pricing(data: dict, config: dict) -> int:
     """Auto-fill missing cache_creation_input_token_cost_above_1hr for matching models.
 
@@ -421,36 +474,35 @@ def main() -> None:
 
     aliases = config.get("aliases", {})
     custom = config.get("custom_models", {})
+    # With update_existing, upstream entries are rebuilt fresh each run and an
+    # alias whose name upstream now provides directly is skipped. Custom entries
+    # keyed by an active alias are applied after the alias copies its source.
+    upstream_keys = frozenset(filtered) if update_existing else frozenset()
+    active_aliases = {k: v for k, v in aliases.items() if k not in upstream_keys}
+    base_custom = {k: v for k, v in custom.items() if k not in active_aliases}
+    alias_custom = {k: v for k, v in custom.items() if k in active_aliases}
 
-    if update_existing:
-        # Upstream entries are rebuilt fresh each run, so aliases must copy the
-        # source *after* its custom fields are applied (otherwise they would
-        # lose them). Custom entries keyed by an alias are applied last.
-        cache_1hr_count = fill_cache_1hr_pricing(merged, config)
-        active_aliases = {k: v for k, v in aliases.items() if k not in filtered}
-        base_custom = {k: v for k, v in custom.items() if k not in active_aliases}
-        alias_custom = {k: v for k, v in custom.items() if k in active_aliases}
-        merged = apply_custom_models(merged, base_custom, filtered, True)
-        if aliases:
-            merged = apply_aliases(merged, aliases, frozenset(filtered))
-        merged = apply_custom_models(merged, alias_custom, filtered, True)
-    else:
-        # Legacy order (kept byte-for-byte compatible).
-        # 6. Aliases
-        if aliases:
-            merged = apply_aliases(merged, aliases)
+    # 6. Auto-fill cache 1hr pricing
+    cache_1hr_count = fill_cache_1hr_pricing(merged, config)
 
-        # 7. Auto-fill cache 1hr pricing
-        cache_1hr_count = fill_cache_1hr_pricing(merged, config)
+    # 7. Custom models (upstream fields win when update_existing is on)
+    merged = apply_custom_models(merged, base_custom, filtered, update_existing)
 
-        # 8. Custom models
-        if custom:
-            merged = apply_custom_models(merged, custom, filtered, False)
+    # 8. Site-managed entries
+    overrides = load_price_overrides(
+        os.path.join(repo_root, "price_overrides.json")
+    )
+    merged = apply_price_overrides(merged, overrides)
 
-    # 9. Write output
+    # 9. Aliases must copy the final source entries
+    if aliases:
+        merged = apply_aliases(merged, aliases, upstream_keys)
+    merged = apply_custom_models(merged, alias_custom, filtered, update_existing)
+
+    # 10. Write output
     changed, new_hash = write_output(merged, output_path, hash_path, old_hash)
 
-    # 10. Report
+    # 11. Report
     log.info("--- Sync Report ---")
     log.info("Total models in output: %d", len(merged))
     log.info("Added:     %d", stats["added"])
@@ -459,6 +511,7 @@ def main() -> None:
     log.info("Aliases:   %d", len(aliases))
     log.info("Cache 1hr auto-filled: %d", cache_1hr_count)
     log.info("Custom:    %d", len(custom))
+    log.info("Overrides: %d", len(overrides))
 
     # Machine-readable output for CI
     print(f"CHANGED={str(changed).lower()}")
