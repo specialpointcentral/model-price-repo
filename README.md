@@ -13,7 +13,7 @@ A GitHub Actions workflow runs every 10 minutes (and on manual trigger):
 3. Merges into the existing output (additive — never removes models). With
    `update_existing: true`, every model upstream provides is rebuilt from upstream
    on each run, so upstream price changes (and removed fields) are picked up
-4. Restores missing historical Gemini entries and fields from `legacy_gemini_prices.json`
+4. Restores missing historical entries and fields from `legacy_model_prices.json`
 5. Auto-fills configured cache prices and applies custom model definitions
 6. Replaces complete entries listed in `price_overrides.json`
 7. Materializes upstream and configured aliases from their final source entries
@@ -52,11 +52,11 @@ Vertex AI source. The pinned values are absolute, so a future upstream change
 from promotional to standard rates will not double them; update the configuration
 if Google changes the standard prices.
 
-`legacy_gemini_prices.json` contains historical entries from this repository's
-pre-rebase catalog that LiteLLM no longer supplies. These models are marked
-deprecated in those records. Fallback data fills missing models or fields only;
-current catalog values are not overwritten. Historical prices do not establish
-that a retired model is still offered.
+`legacy_model_prices.json` contains historical entries from this repository's
+pre-rebase catalog that LiteLLM no longer supplies. These records carry historical
+or scheduled deprecation dates. Fallback data fills missing models or fields
+only; current catalog values are not overwritten. Historical prices do not
+establish that a retired model is still offered.
 
 ## Site-managed price cards
 
