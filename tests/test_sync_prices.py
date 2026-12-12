@@ -188,6 +188,7 @@ class PriceOverridesTest(unittest.TestCase):
             "gpt-6-astra": (1.25e-5, 7.5e-5, 0, 1.25e-6),
             "gpt-6.2-sol": (2.5e-6, 1.5e-5, 3.125e-6, 1.25e-7),
             "gpt-6.2-astra": (1e-5, 6e-5, 1.25e-5, 5e-7),
+            "gpt-6.3-astra": (1e-5, 6e-5, 1.25e-5, 5e-7),
         }
         fields = (
             "input_cost_per_token",
@@ -218,7 +219,7 @@ class PriceOverridesTest(unittest.TestCase):
 
         for model in (
             "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-            "gpt-6-astra", "gpt-6.2-sol", "gpt-6.2-astra",
+            "gpt-6-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra",
         ):
             for field in fields:
                 base = catalog[model][field]
@@ -249,9 +250,11 @@ class PriceOverridesTest(unittest.TestCase):
             self.assertFalse(any("_above_" in key for key in catalog[model]))
 
         self.assertEqual(overrides["gpt-5.6-luna"], catalog["codex-auto-review"])
+        # Upstream's gpt-astra-latest alias points at GPT-6.3 Astra.
+        self.assertEqual(overrides["gpt-6.3-astra"], catalog["gpt-astra-latest"])
         self.assertEqual(hashlib.sha256(catalog_bytes).hexdigest(), stored_hash)
 
-    def test_gpt62_credit_prices_survive_repeated_upstream_sync(self):
+    def test_gpt62_gpt63_credit_prices_survive_repeated_upstream_sync(self):
         # USD per million tokens, independently calculated from the supplied
         # credit card and the $5 / $0.50 / $30 GPT-5.6 Sol baseline.
         # Each tuple is input / cached input / output.
@@ -276,8 +279,18 @@ class PriceOverridesTest(unittest.TestCase):
                 "_above_272k_tokens_ultrafast": (160, 8, 720),
                 "_above_272k_tokens_batches": (10, 0.5, 45),
             },
+            # GPT-6.3 Astra: same 200 / 10 / 1,000 credit card as GPT-6.2
+            # Astra, and no Ultrafast tier.
+            "gpt-6.3-astra": {
+                "": (10, 0.5, 60),
+                "_priority": (25, 1.25, 150),
+                "_batches": (5, 0.25, 30),
+                "_above_272k_tokens": (20, 1, 90),
+                "_above_272k_tokens_priority": (50, 2.5, 225),
+                "_above_272k_tokens_batches": (10, 0.5, 45),
+            },
         }
-        # GPT-6.2 cache writes follow input pricing: 1.25x upstream Standard,
+        # GPT-6.2/6.3 cache writes follow input pricing: 1.25x upstream Standard,
         # then Fast 2.5x / Ultrafast 8x, long context 2x and retention 2x.
         # These are Sol's literal USD/1M rates; Astra's are exactly 4x.
         cache_writes = {
@@ -335,11 +348,15 @@ class PriceOverridesTest(unittest.TestCase):
                 for model, tiers in expected.items():
                     self.assertEqual(overrides[model], catalog[model])
                     self.assertNotIn("input_cost_per_token_future", catalog[model])
-                    cache_factor = 4 if model == "gpt-6.2-astra" else 1
+                    has_ultrafast = model != "gpt-6.3-astra"
+                    if not has_ultrafast:
+                        self.assertFalse([key for key in catalog[model] if "ultrafast" in key])
+                    cache_factor = 1 if model == "gpt-6.2-sol" else 4
                     self.assertEqual(
                         {
                             "cache_creation_input_token_cost" + suffix: value * cache_factor / 1e6
                             for suffix, value in cache_writes.items()
+                            if has_ultrafast or "ultrafast" not in suffix
                         },
                         {
                             key: value for key, value in catalog[model].items()

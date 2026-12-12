@@ -77,9 +77,11 @@ The managed set is:
 - `gpt-6-astra`
 - `gpt-6.2-sol`
 - `gpt-6.2-astra`
+- `gpt-6.3-astra`
 
 Aliases are generated after managed replacements. In particular,
-`codex-auto-review` always copies the final managed `gpt-5.6-luna` entry.
+`codex-auto-review` always copies the final managed `gpt-5.6-luna` entry, and
+upstream's `gpt-astra-latest` alias copies the final managed `gpt-6.3-astra` entry.
 
 When adding or updating a managed model, review the entire entry, including
 standard, priority, flex, batch, cache, long-context, endpoint, capability, and
@@ -104,7 +106,7 @@ whole model entry, so upstream never changes a site-managed price card.
 
 ## GPT-6 site pricing policy
 
-The seven GPT-6 / GPT-6.1 / GPT-6.2 managed cards use the approved Standard token
+The eight GPT-6 / GPT-6.1 / GPT-6.2 / GPT-6.3 managed cards use the approved Standard token
 credit ratios, applied separately to the unchanged `gpt-5.6-sol` catalog rates:
 $5 input, $0.50 cached input and $30
 output per million tokens. These are site-specific billing prices, not official
@@ -113,6 +115,7 @@ OpenAI API USD prices or a uniform credits-to-USD conversion.
 | Model | Input / 1M | Cached input / 1M | Output / 1M |
 | --- | ---: | ---: | ---: |
 | `gpt-6-astra` | $12.50 | $1.25 | $75 |
+| `gpt-6.3-astra` | $10 | $0.50 | $60 |
 | `gpt-6.2-astra` | $10 | $0.50 | $60 |
 | `gpt-6.2-sol` | $2.50 | $0.125 | $15 |
 | `gpt-6.1-sol` | $2.50 | $0.125 | $15 |
@@ -125,33 +128,48 @@ For GPT-6.2, the user-approved credit card is 50 / 2.5 / 250 credits for Sol,
 (input / cached input / output per million tokens). Calculate each category
 independently: `site price = GPT-5.6 Sol category price * model credits / baseline credits`.
 For example, Astra output is `$30 * 1,000 / 500 = $60`, and Sol cached input
-is `$0.50 * 2.5 / 10 = $0.125`.
+is `$0.50 * 2.5 / 10 = $0.125`. GPT-6.3 Astra has the same 200 / 10 / 1,000
+credit card as GPT-6.2 Astra on the ChatGPT pricing page, so its Standard
+prices are identical. The baseline stays at 100 / 10 / 500 credits even though
+the pricing page now lists GPT-5.6 Sol at 125 / 12.5 / 750; that is a deliberate
+site markup of 1.25x input / cached input and 1.5x output over the official
+GPT-6.3 Astra API rates of $8 / $0.40 / $40.
 
 - **Fast:** `_priority` input, cached-input and output prices are **2.5x** the
   corresponding Standard prices under the approved site policy.
-  The same multiplier applies to GPT-6.1 and GPT-6.2 cache writes.
+  The same multiplier applies to GPT-6.1, GPT-6.2 and GPT-6.3 cache writes.
 - **Ultrafast:** `_ultrafast` input, cached-input and output prices are **8x**
   Standard for `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-sol` and `gpt-6.2-astra`.
   The GPT-6.2 managed cards replace upstream's 2x Fast / 3x Ultrafast prices
   with the approved 2.5x / 8x site policy, including cache-write prices.
+  `gpt-6.3-astra` has no Ultrafast tier: neither upstream nor the ChatGPT
+  pricing page lists one, so its card has no `_ultrafast` fields.
+- As of 2026-12-12 the ChatGPT pricing page lists included-usage multipliers of
+  2x Fast for GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra, and 6x Ultrafast for
+  GPT-6.2 Sol and Astra. The site deliberately keeps 2.5x Fast and 8x Ultrafast
+  for these models; this is a confirmed decision, not a missed update.
 - **Long context:** retain the existing site policy above 272,000 input tokens.
-  `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-6.2-sol` and
-  `gpt-6.2-astra` use 2x input / cached-input prices and 1.5x output prices.
-  The older `gpt-6-astra` has no long-context surcharge; `gpt-6.2-astra` does.
+  `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-6.2-sol`,
+  `gpt-6.2-astra` and `gpt-6.3-astra` use 2x input / cached-input prices and
+  1.5x output prices. The older `gpt-6-astra` has no long-context surcharge;
+  `gpt-6.2-astra` and `gpt-6.3-astra` do.
   Apply the speed multiplier to the matching long-context prices as well.
   These multipliers are approved site policy.
 - **Cache writes:** GPT-6 Astra, GPT-6 Sol and GPT-6 Luna have zero separate
-  cache-write surcharge. GPT-6.1 Sol and Terra and GPT-6.2 Sol and Astra use
-  the same 1.25x Standard price adjustment as uncached input, based on upstream
-  `512c355`. Standard cache writes cost $3.125 for either Sol, $1.5625 for
-  GPT-6.1 Terra, and $12.50 for GPT-6.2 Astra per million tokens. Apply Fast
+  cache-write surcharge. GPT-6.1 Sol and Terra, GPT-6.2 Sol and Astra, and
+  GPT-6.3 Astra use the same 1.25x Standard price adjustment as uncached input,
+  based on the upstream card. Standard cache writes cost $3.125 for either Sol,
+  $1.5625 for GPT-6.1 Terra, and $12.50 for GPT-6.2 and GPT-6.3 Astra per
+  million tokens. Apply Fast
   2.5x, Ultrafast 8x, Flex or Batch 0.5x, long context 2x and above-12hr
   retention 2x to the tiers each model supports. GPT-6.1 Sol has 20 cache-write
   fields and GPT-6.1 Terra has 16. Terra has no Ultrafast tier.
 - Existing Flex / Batch discounts remain 0.5x the corresponding Standard tier
-  under the site policy, where those tier fields are present. GPT-6.2 has no Flex fields.
-- `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol` and `gpt-6.2-astra` are complete
-  managed replacements, so additive upstream syncs cannot restore stale or mixed-tier pricing.
+  under the site policy, where those tier fields are present. GPT-6.2 and GPT-6.3
+  have no Flex fields.
+- `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` and
+  `gpt-6.3-astra` are complete managed replacements, so upstream syncs cannot
+  restore stale or mixed-tier pricing.
 
 ## Configuration
 
