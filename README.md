@@ -13,16 +13,50 @@ A GitHub Actions workflow runs every 10 minutes (and on manual trigger):
 3. Merges into the existing output (additive — never removes models). With
    `update_existing: true`, every model upstream provides is rebuilt from upstream
    on each run, so upstream price changes (and removed fields) are picked up
-4. Auto-fills configured cache prices and applies custom model definitions
-5. Replaces complete entries listed in `price_overrides.json`
-6. Builds aliases from the final custom or managed source entries
-7. Writes the output JSON + SHA-256 hash, committing only if content changed
+4. Restores missing historical Gemini entries and fields from `legacy_gemini_prices.json`
+5. Auto-fills configured cache prices and applies custom model definitions
+6. Replaces complete entries listed in `price_overrides.json`
+7. Materializes upstream and configured aliases from their final source entries
+8. Writes the output JSON + SHA-256 hash, committing only if content changed
 
 The transformation order is deliberately fixed:
 
 ```text
-fetch/filter/provider sources/merge -> cache auto-fill -> custom models -> managed whole-entry replacement -> aliases -> JSON/SHA-256
+fetch/filter/provider sources/merge -> historical fallbacks -> cache auto-fill -> custom models -> managed whole-entry replacement -> aliases -> JSON/SHA-256
 ```
+
+Gemini 4's LiteLLM entries use provider-prefixed names. The catalog keeps the
+`gemini/` and `vertex_ai/` Gemini 4 entries and also publishes unprefixed names
+for Argon, Carbon, their low/medium/high thinking levels, and their Cyber
+Permissive variants. The unprefixed ordinary models copy Gemini API data; the
+Cyber variants copy Vertex AI data. Those provider-prefixed sources and
+`claude-fable-5-2` are refreshed on each sync, and upstream `alias_of` entries
+are expanded into priced entries. Selected upstream cards must contain positive
+input, output and cache prices before they can replace existing prices.
+
+The ordinary Gemini 4 Argon and Carbon entries use Google's non-promotional
+global token rates: $4 input, $20 output, and $0.20 cached input per million
+tokens. [Google's promotional rates](https://cloud.google.com/model-garden/pricing)
+apply through November 30, 2026; this catalog deliberately uses the standard
+rates now. `config.json.custom_models` pins the token price fields on both the
+Gemini API and Vertex AI sources, including their existing batch, priority,
+reasoning, audio, and flex fields where applicable. Batch and priority use
+Google's published non-promotional rates; existing flex fields use the
+half-standard rates published for the Gemini API. Vertex AI Carbon currently
+has no flex price fields in LiteLLM. If upstream adds an unreviewed token price
+field to any of these four source entries, the sync fails before writing so its
+rate can be reviewed instead of silently mixing price policies. The unprefixed
+and thinking-level aliases inherit the pinned prices, while metadata continues
+to refresh. Cyber Permissive already uses the standard rates and follows its
+Vertex AI source. The pinned values are absolute, so a future upstream change
+from promotional to standard rates will not double them; update the configuration
+if Google changes the standard prices.
+
+`legacy_gemini_prices.json` contains historical entries from this repository's
+pre-rebase catalog that LiteLLM no longer supplies. These models are marked
+deprecated in those records. Fallback data fills missing models or fields only;
+current catalog values are not overwritten. Historical prices do not establish
+that a retired model is still offered.
 
 ## Site-managed price cards
 
@@ -116,11 +150,17 @@ All settings live in [`config.json`](config.json):
 | `hash_file` | SHA-256 hash filename for change detection |
 | `sync_mode` | `"additive"` (only add new) or `"full"` (replace each run) |
 | `update_existing` | `true`: upstream is the source of truth for models it provides (see Precedence). `false`: legacy — existing entries only absorb new upstream fields, custom fields override |
+| `refresh_existing_prefixes` | Prefixes whose existing entries are replaced with current upstream data on each sync, even when `update_existing` is `false` |
+| `required_price_sources` | Upstream model names that must be present before syncing |
+| `required_upstream_aliases` | Upstream aliases that must be present and resolve to a price card |
+| `required_price_fields` | Required positive price fields by prefix; an incomplete upstream entry fails the sync |
+| `legacy_fallback_file` | Historical model entries used only to fill missing models or fields |
 | `prefix_filters` | List of prefixes — a model key must start with one to be included |
 | `provider_sources` | List of `{"provider": "gemini/", "prefixes": ["gemini-"], "lowercase": false}` — strip the provider prefix from upstream keys and include the result if it starts with one of `prefixes` (`lowercase` lower-cases the name, e.g. `minimax/MiniMax-M3` → `minimax-m3`). `alias_of` targets are rewritten accordingly |
 | `exclude_patterns` | Substring patterns to exclude (applied before prefix matching) |
 | `aliases` | Map alias model keys to existing source models (deep copy pricing) |
 | `custom_models` | Manually defined pricing objects (see Precedence) |
+| `require_token_price_overrides` | Source models whose upstream token-price fields must all have local custom overrides |
 
 ### Adding new model prefixes
 
